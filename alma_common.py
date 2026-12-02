@@ -93,11 +93,18 @@ def term_index(term) -> int:
     return term[0] * 4 + term[1]
 
 
-def syllabus_filename(code: str, term) -> str:
-    """'MKTG-GB 2365', (2026, 1) -> 'MKTG-GB-2365_2026-Spring.md'."""
+def syllabus_filename(code: str, term, section: str = "") -> str:
+    """'MKTG-GB 2365', (2026, 1), 'S1' -> 'MKTG-GB-2365_2026-Spring_S1.md' (no section: no last part)."""
     stem = display_code(code).replace(" ", "-")
     when = f"{term[0]}-{SEASON_NAMES[term[1]]}" if term else "unknown-term"
-    return f"{stem}_{when}.md"
+    section = re.sub(r"[^A-Za-z0-9]", "", section or "")
+    return f"{stem}_{when}_{section}.md" if section else f"{stem}_{when}.md"
+
+
+def section_from_name(name: str, code_match) -> str:
+    """The section right after the course code in a crawler file name: 'ACCT-GB.2303.01_Fall-2026' -> '01'."""
+    rest = Path(name).stem[code_match.end():] if code_match else ""
+    return re.sub(r"[^A-Za-z0-9]", "", rest.split("_")[0])
 
 
 HEADER_FIELDS = ("Code", "Title", "Semester", "Professor")
@@ -134,6 +141,8 @@ def read_syllabus(text: str, name: str = ""):
         "professor": fields.get("Professor", "") if known(fields.get("Professor", "")) else "",
         "body": parsed["body"],
         "name": name,
+        "id": name,
+        "section": (Path(name).stem.split("_") + ["", "", ""])[2],
     }
 
 

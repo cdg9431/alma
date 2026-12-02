@@ -14,11 +14,9 @@
     --ink: #15211C;
     --muted: #55625C;
     --line: #E1E6E3;
-    --accent: #1F5C46;
+    --accent: #501C85;   /* school purple, sampled from the syllabi site; swap in the official value when you have it */
     --accent-ink: #FFFFFF;
-    --accent-soft: #E3EEE8;
-    --stat: #8A4B12;
-    --stat-soft: #FBF1E6;
+    --accent-soft: #EEE8F5;
     --radius: 16px;
   }
   * { box-sizing: border-box; }
@@ -77,15 +75,15 @@
   .exec .label { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; opacity: .8; margin-bottom: 10px; }
   .exec ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
   .exec li { display: grid; grid-template-columns: 22px 1fr; gap: 10px; font-size: 16.5px; font-weight: 600; line-height: 1.45; }
-  .exec li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #9FD3B9; margin: 9px 0 0 6px; }
+  .exec li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #C9B3E6; margin: 9px 0 0 6px; }
 
   .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
-  .metric { background: var(--stat-soft); border: 1px solid #F0DCC6; border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; gap: 6px; }
-  .metric .fig { font-size: 40px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; color: var(--stat); }
+  .metric { background: var(--surface); border: 1.5px solid var(--accent); border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; gap: 6px; }
+  .metric .fig { font-size: 40px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; color: var(--accent); }
   .metric .label { font-size: 16px; font-weight: 800; color: var(--ink); line-height: 1.3; }
   .metric .claim { font-size: 13.5px; color: var(--muted); }
-  .metric .claim b { color: var(--stat); }
-  .metric .src { font-size: 12.5px; color: var(--stat); margin-top: auto; padding-top: 6px; }
+  .metric .claim b { color: var(--accent); }
+  .metric .src { font-size: 12.5px; color: var(--accent); margin-top: auto; padding-top: 6px; }
   .metric .src a { color: inherit; }
 
   .course .eyebrow { font-size: 13px; color: var(--muted); font-weight: 600; }
@@ -94,7 +92,7 @@
   .chip { display: inline-flex; align-items: center; font-size: 12.5px; font-weight: 600; padding: 4px 10px;
           border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: #2B3832; }
   .chip.yours { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-  .chip.related { background: var(--stat-soft); border-color: #F0DCC6; color: var(--stat); }
+  .chip.related { background: var(--surface); border-color: var(--accent); color: var(--accent); }
   .course .applies { margin: 0 0 14px; font-size: 15px; color: #2B3832; }
   .sessions { display: grid; gap: 10px; }
   .sess { display: grid; grid-template-columns: 54px 1fr; gap: 14px; align-items: center; padding: 10px; border-radius: 12px; background: var(--bg); }
@@ -107,6 +105,11 @@
   .sess .facts span { display: inline-flex; align-items: center; gap: 5px; }
   .sess .facts svg { color: var(--accent); flex-shrink: 0; }
 
+  .apply { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .apply h4 { margin: 0 0 8px; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+  .apply ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+  .apply li { display: grid; grid-template-columns: 16px 1fr; gap: 8px; font-size: 14.5px; }
+  .apply li::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-top: 8px; }
   .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
   .concepts { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
   .concepts li b { display: block; font-size: 15px; }
@@ -121,6 +124,30 @@
   .sources ul { margin: 6px 0 0; padding-left: 18px; }
   .meta { color: var(--muted); font-size: 13px; }
   .plain { white-space: pre-wrap; }
+
+  /* Professor Selection */
+  #check { margin-top: 24px; }
+  .check h2 { margin: 0 0 4px; font-size: 18px; letter-spacing: -0.01em; }
+  .check > p { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+  .q { border: 0; margin: 0 0 16px; padding: 0; }
+  .q legend { font-weight: 700; font-size: 15px; margin-bottom: 8px; padding: 0; }
+  .q legend span { color: var(--muted); font-weight: 500; }
+  .opts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .opts label { position: relative; }
+  .opts input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .opts span { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 999px;
+               border: 1.5px solid #C4CEC9; font-weight: 600; font-size: 14px; cursor: pointer; background: var(--surface); }
+  .opts input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .opts input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* summary line and fine print */
+  .tally { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 14px; font-weight: 600; }
+  .tally .ok { color: var(--accent); display: inline-flex; align-items: center; gap: 6px; }
+  .tally .alt { color: var(--muted); }
+  details.fine { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+  details.fine summary { cursor: pointer; }
+  details.fine p { margin: 6px 0 0; line-height: 1.5; }
+  .chip.angle { background: var(--surface); border-color: var(--accent); color: var(--accent); }
   @media (max-width: 640px) { .two { grid-template-columns: 1fr; } .metric .fig { font-size: 34px; } }
 
   @media (max-width: 560px) {
@@ -171,6 +198,7 @@
     </ul>
   </div>
   <div id="error"></div>
+  <div id="check"></div>
   <div id="result"></div>
 </div>
 
@@ -207,15 +235,23 @@ function dateTile(date) {
   return tile;
 }
 
+const EYEBROW = {
+  own: () => "You studied this in",
+  other_section: (c) => `From another section of the ${c.semester || ""} offering of`,
+  other_semester: (c) => `From the ${c.semester || "another"} offering of`,
+  related: () => "A related course you didn't take",
+};
+const TAG = { own: ["yours", "Your class"], other_section: ["", "Another section"],
+              other_semester: ["", "Another semester"], related: ["related", "Related course"] };
+
 function courseCard(c) {
   const card = el("section", "card course");
-  const eyebrow = !c.taken ? "A related course you didn't take"
-    : c.own_class ? "You studied this in" : `Covered in the ${c.semester || "another"} offering of`;
-  card.append(el("div", "eyebrow", eyebrow));
+  card.append(el("div", "eyebrow", (EYEBROW[c.relation] || EYEBROW.related)(c).replace(/\s+/g, " ")));
   card.append(el("div", "title", c.title));
   const chips = el("div", "chips");
-  if (c.own_class) chips.append(el("span", "chip yours", "Your class"));
-  if (!c.taken) chips.append(el("span", "chip related", "Related course"));
+  const [cls, label] = TAG[c.relation] || TAG.related;
+  chips.append(el("span", "chip " + cls, label));
+  if (c.angle) chips.append(el("span", "chip angle", "A different angle"));
   if (c.professor) chips.append(el("span", "chip", "Professor " + c.professor.replace(/^(prof\.?|professor)\s+/i, "")));
   if (c.semester) chips.append(el("span", "chip", c.semester));
   chips.append(el("span", "chip", c.code));
@@ -238,7 +274,45 @@ function courseCard(c) {
     }
     card.append(list);
   }
+  if (c.apply && c.apply.length) {
+    const box = el("div", "apply");
+    box.append(el("h4", null, "How to apply it"));
+    const ul = el("ul"); c.apply.forEach((t) => ul.append(el("li", null, t)));
+    box.append(ul); card.append(box);
+  }
   return card;
+}
+
+// "✓ 2 of your courses · 1 from another section · 1 related course", with the fine print below it.
+function tally(courses, found, missing) {
+  const box = el("div", "card");
+  const line = el("div", "tally");
+  const count = (r) => courses.filter((c) => c.relation === r).length;
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const own = count("own");
+  if (own) {
+    const ok = el("span", "ok");
+    ok.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+    ok.append(document.createTextNode(`${own} of your courses`));
+    line.append(ok);
+  }
+  const parts = [];
+  if (count("other_section")) parts.push(plural(count("other_section"), "from another section", "from other sections"));
+  if (count("other_semester")) parts.push(plural(count("other_semester"), "from another semester", "from other semesters"));
+  if (count("related")) parts.push(plural(count("related"), "related course", "related courses"));
+  parts.forEach((p) => line.append(el("span", "alt", "· " + p)));
+  box.append(line);
+  const fine = el("details", "fine");
+  fine.append(el("summary", null, "How Alma chooses these syllabi"));
+  fine.append(el("p", null,
+    "Transcripts list courses but not professors, so Alma asks you to select yours. If your own section's syllabus is in our library, Alma uses it. "
+    + "If not, it uses another section from the same semester, then the closest semester we have. If a course you took isn't in our library at all, "
+    + "Alma suggests the most similar course that is, and labels it as a related course. A \"different angle\" course is one you took in another "
+    + "discipline that brings a perspective you might not expect. "
+    + `We found ${found} of your courses in our library${missing ? `; ${missing} aren't in it yet` : ""}. `
+    + "Alma reads only course codes, titles and semesters from your transcript."));
+  box.append(fine);
+  return box;
 }
 
 function render(data) {
@@ -270,8 +344,17 @@ function render(data) {
   }
 
   resultEl.append(el("div", "section-title", "From your classes"));
-  if (b.courses.length) b.courses.forEach((c) => resultEl.append(courseCard(c)));
-  else resultEl.append(el("div", "card", "None of your courses in our library covered this directly."));
+  if (b.courses.length) {
+    resultEl.append(tally(b.courses, data.found, data.missing));
+    b.courses.filter((c) => !c.angle).forEach((c) => resultEl.append(courseCard(c)));
+    const angle = b.courses.filter((c) => c.angle);
+    if (angle.length) {
+      resultEl.append(el("div", "section-title", "A different angle"));
+      angle.forEach((c) => resultEl.append(courseCard(c)));
+    }
+  } else {
+    resultEl.append(el("div", "card", "None of the courses in our library covered this directly."));
+  }
 
   if (b.concepts.length || b.next_steps.length) {
     const two = el("div", "two");
@@ -295,9 +378,6 @@ function render(data) {
     b.sources.forEach((s) => { const li = el("li"); const a = el("a", null, s.title); a.href = s.url; a.target = "_blank"; a.rel = "noopener noreferrer"; li.append(a); ul.append(li); });
     box.append(ul); resultEl.append(box);
   }
-  const n = data.courses_found.length, missing = data.courses_without_syllabus || 0;
-  resultEl.append(el("div", "meta", `Found ${n} of your course${n === 1 ? "" : "s"} in the syllabus library`
-    + (missing ? `; ${missing} more aren't in it yet, so Alma may suggest related courses instead.` : ".")));
 }
 
 // The question box starts with the example, then remembers the last question asked (on this computer only).
@@ -325,25 +405,92 @@ function setStep(i) {
   });
 }
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const button = form.querySelector("button");
-  button.disabled = true;
-  resultEl.replaceChildren(); errorEl.replaceChildren();
-  progress.classList.add("on"); setStep(0);
-  timers = [setTimeout(() => setStep(1), 1500), setTimeout(() => setStep(2), 5000)];
+const checkEl = $("check");
+let pending = null;  // what /pick returned, while the alum answers the check
+
+function busy(on, step) {
+  form.querySelector("button").disabled = on;
+  timers.forEach(clearTimeout); timers = [];
+  progress.classList.toggle("on", on);
+  if (on) setStep(step);
+}
+function fail(message) { errorEl.replaceChildren(el("div", "error", message)); }
+
+async function postJSON(url, options) {
+  const response = await fetch(url, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || "Something went wrong.");
+  return data;
+}
+
+async function writeBriefing(selections) {
+  checkEl.replaceChildren();
+  busy(true, 2);
   try {
-    const response = await fetch("/ask", { method: "POST", body: new FormData(form) });
-    const data = await response.json();
-    if (!response.ok) { errorEl.append(el("div", "error", data.error || "Something went wrong.")); return; }
+    const data = await postJSON("/answer", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ situation: pending.situation, plan: selections }),
+    });
+    data.found = pending.courses_found; data.missing = pending.courses_without_syllabus;
     render(data);
     resultEl.scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (err) {
-    errorEl.append(el("div", "error", "Couldn't reach Alma. Is the server still running?"));
+    fail(err.message === "Failed to fetch" ? "Couldn't reach Alma. Is the server still running?" : err.message);
   } finally {
-    timers.forEach(clearTimeout);
-    progress.classList.remove("on");
-    button.disabled = false;
+    busy(false);
+  }
+}
+
+// Professor Selection: one question per course that needs it: [Professor A] [Professor B] [Someone else]
+function showCheck(plan) {
+  const card = el("form", "card check");
+  card.append(el("h2", null, "Professor Selection"));
+  card.append(el("p", null, "For each course, select the professor you took the course with."));
+  plan.forEach((c, i) => {
+    if (!c.question) return;
+    const fs = el("fieldset", "q");
+    const lg = el("legend", null, c.title + " ");
+    lg.append(el("span", null, "· " + c.semester));
+    fs.append(lg);
+    const opts = el("div", "opts");
+    const options = c.choices.map((ch) => ({ value: ch.offering + "|own", text: ch.professor.match(/^(section|instructor)/i) ? ch.professor : "Professor " + ch.professor.replace(/^(prof\.?|professor)\s+/i, "") }));
+    options.push({ value: c.someone_else + "|other_section", text: "Someone else" });
+    options.forEach((o) => {
+      const lab = el("label"); const input = el("input");
+      input.type = "radio"; input.name = "q" + i; input.value = o.value; input.required = true;
+      lab.append(input, el("span", null, o.text)); opts.append(lab);
+    });
+    fs.append(opts); card.append(fs);
+  });
+  const go = el("button", "primary", "Get my briefing"); go.type = "submit";
+  card.append(go);
+  card.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const selections = plan.map((c, i) => {
+      if (!c.question) return { key: c.key, offering: c.offering, status: c.status, angle: c.angle };
+      const [offering, status] = card.querySelector(`input[name="q${i}"]:checked`).value.split("|");
+      return { key: c.key, offering, status, angle: c.angle };
+    });
+    writeBriefing(selections);
+  });
+  checkEl.replaceChildren(card);
+  card.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  resultEl.replaceChildren(); errorEl.replaceChildren(); checkEl.replaceChildren();
+  busy(true, 0);
+  timers = [setTimeout(() => setStep(1), 1500)];
+  try {
+    const data = await postJSON("/pick", { method: "POST", body: new FormData(form) });
+    pending = { ...data, situation: $("situation").value };
+    busy(false);
+    if (data.plan.some((c) => c.question)) showCheck(data.plan);
+    else writeBriefing(data.plan.map((c) => ({ key: c.key, offering: c.offering, status: c.status, angle: c.angle })));
+  } catch (err) {
+    busy(false);
+    fail(err.message === "Failed to fetch" ? "Couldn't reach Alma. Is the server still running?" : err.message);
   }
 });
 </script>

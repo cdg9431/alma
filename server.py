@@ -1,17 +1,16 @@
 """Alma prototype: a transcript plus a work situation in, coursework-grounded advice out.
 
-Flow for one request:
-  1. Read the uploaded transcript (PDF or .txt) on the server.
-  2. Extract only each course's code, title and semester, for courses we hold a syllabus for.
+Flow:
+  1. /pick reads the uploaded transcript and keeps only each course's code, title and semester.
      Name, ID, grades and every other detail on the transcript are discarded on the server.
-  3. If there are more than MAX_COURSES, send the code-and-title list to the LLM to pick the
-     most relevant ones. Every code it returns is checked against the library; unknown codes are dropped.
-  4. For each chosen course, use the syllabus from the semester the student took it. If there is
-     none, use the closest semester and do not name a professor.
-  5. Send those trimmed syllabi plus the situation to the LLM, which connects the situation to the
-     course material and builds on it.
+  2. The AI picks up to MAX_COURSES core courses from that code-and-title list (plus related library courses
+     the alum didn't take, when a relevant course has no syllabus), and optionally one "different angle"
+     course from another discipline. Every code is checked against the library.
+  3. For each course the alum took, if the library has that semester, the page asks which professor taught
+     them. Otherwise Alma uses the closest semester, or the most recent syllabus for a related course.
+  4. /answer sends the chosen trimmed syllabi plus the situation to the AI, which writes the briefing.
 
-The library is the syllabi/ folder of trimmed, content-only files made by trim_syllabi.py.
+The library is syllabi.zip (or the syllabi/ folder) of trimmed, content-only files made by trim_syllabi.py.
 """
 
 import io
@@ -48,7 +47,8 @@ SELECT_MODEL = os.environ.get("SELECT_MODEL", "claude-haiku-5-5")  # picks the r
 # Web search lets the answer back key concepts with real, sourced figures. Set ALMA_WEB_SEARCH=off to disable.
 WEB_SEARCH = os.environ.get("ALMA_WEB_SEARCH", "on").lower() != "off"
 WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
-MAX_COURSES = 3
+MAX_COURSES = 2      # core courses per answer
+ANGLE_COURSE = True  # also offer one course from a different discipline when it genuinely helps
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 MAX_SITUATION_CHARS = 4000
 
@@ -67,8 +67,18 @@ def _library_files():
             yield path.name, path.read_text(encoding="utf-8")
 
 
+def _prof_key(name: str) -> str:
+    """'Joachim (Joe) Eberhardt' -> 'eberhardt', to spot the same professor written two ways."""
+    words = re.findall(r"[A-Za-z][A-Za-z'-]+", name or "")
+    return words[-1].lower() if words else ""
+
+
+def _department(key: str) -> str:
+    return re.sub(r"\d+$", "", key)
+
+
 def build_library() -> dict:
-    """Map each normalized course code to its offerings (one trimmed syllabus per semester)."""
+    """Map each normalized course code to its offerings: one trimmed syllabus per section and semester."""
     library: dict = {}
     count = 0
     for name, text in _library_files():
@@ -81,6 +91,9 @@ def build_library() -> dict:
             log.warning("No course code in %s; skipped", name)
             continue
         course = library.setdefault(offering["key"], {"code": offering["code"], "title": "", "offerings": []})
+        prof = _prof_key(offering["professor"])
+        if prof and any(o["term"] == offering["term"] and _prof_key(o["professor"]) == prof for o in course["offerings"]):
+            continue  # another section with the same professor and semester: one is enough
         course["title"] = course["title"] or offering["title"]
         course["offerings"].append(offering)
         count += 1
@@ -90,9 +103,11 @@ def build_library() -> dict:
 
 
 LIBRARY = build_library()
+# Every syllabus by its file name, so choices sent back by the page can be checked.
+OFFERINGS = {o["id"]: (key, o) for key, c in LIBRARY.items() for o in c["offerings"]}
 # Department prefixes in the library ("ACCTGB" from ACCT-GB 2303). A transcript code counts as a course
 # only if its department is one of these, so stray numbers on a transcript are never mistaken for courses.
-PREFIXES = {re.sub(r"\d+$", "", key) for key in LIBRARY}
+PREFIXES = {_department(key) for key in LIBRARY}
 
 
 def pdf_text(data: bytes, layout: bool = False) -> str:
@@ -174,28 +189,49 @@ def courses_in_transcript(text: str) -> dict:
     return found
 
 
-# ---------- Choosing the syllabus and whether the professor is confirmed ----------
+# ---------- Choosing which syllabus to use, and whether to ask the alum to select their professor ----------
 
-def choose_offering(key: str, taken):
-    """The syllabus from the semester the student took the course, or else the closest one.
+def _offering_choice(o) -> dict:
+    label = o["professor"] or (f"Section {o['section']}" if o["section"] else "Instructor not listed")
+    return {"offering": o["id"], "professor": label}
 
-    Returns (offering, professor_confirmed). The professor is confirmed only when the
-    syllabus is from the same semester; otherwise Alma names the course but not the professor.
+
+def plan_course(key: str, taken: bool, taken_term, angle: bool) -> dict:
+    """How Alma will source one course, in this order:
+    1. the alum took it and the library has that semester: ask which professor taught them;
+    2. the library lacks that semester: use the closest semester (no question);
+    3. the alum didn't take it (a related course): use the most recent syllabus (no question).
     """
-    offerings = LIBRARY[key]["offerings"]
-    if taken:
-        for offering in offerings:
-            if offering["term"] == taken:
-                return offering, bool(offering["professor"])
-        dated = [o for o in offerings if o["term"]]
-        if dated:
-            closest = min(dated, key=lambda o: (abs(term_index(o["term"]) - term_index(taken)),
-                                                -term_index(o["term"])))
-            return closest, False
-    # Semester unknown: use the most recent syllabus.
+    course = LIBRARY[key]
+    offerings = course["offerings"]
     dated = [o for o in offerings if o["term"]]
-    latest = max(dated, key=lambda o: term_index(o["term"])) if dated else offerings[0]
-    return latest, False
+    plan = {"key": key, "code": course["code"], "title": course["title"], "angle": angle,
+            "taken_semester": term_label(taken_term) if taken and taken_term else ""}
+    if taken and taken_term:
+        same = [o for o in offerings if o["term"] == taken_term]
+        if same:
+            # Professors first, then unnamed sections, one choice per professor.
+            same.sort(key=lambda o: (not o["professor"], o["id"]))
+            seen, choices = set(), []
+            for o in same:
+                who = _prof_key(o["professor"]) or o["id"]
+                if who not in seen:
+                    seen.add(who)
+                    choices.append(_offering_choice(o))
+            plan.update(question=True, choices=choices, status=None,
+                        offering=None, someone_else=same[0]["id"],
+                        semester=term_label(taken_term))
+            return plan
+    if taken and taken_term and dated:
+        closest = min(dated, key=lambda o: (abs(term_index(o["term"]) - term_index(taken_term)),
+                                            -term_index(o["term"])))
+        pick, status = closest, "other_semester"
+    else:
+        pick = max(dated, key=lambda o: term_index(o["term"])) if dated else offerings[0]
+        status = "other_semester" if taken else "related"
+    plan.update(question=False, choices=[], status=status, offering=pick["id"],
+                semester=term_label(pick["term"]) if pick["term"] else "")
+    return plan
 
 
 # ---------- Talking to the AI ----------
@@ -245,25 +281,28 @@ You get their situation and three lists of courses (code and title):
 1. TAKEN: courses they took that have a syllabus in our library.
 2. TAKEN, NO SYLLABUS: courses they took that we have no syllabus for. These are context only: never choose them.
 3. NOT TAKEN: other courses in our library.
-Choose up to {n} courses from lists 1 and 3 whose material is most useful for the situation, most relevant first.
-Prefer courses they took. Choose a NOT TAKEN course when a relevant course they took has no syllabus (pick the
-library course closest to it in subject), or when it is clearly more useful than anything they took.
-Choose fewer if fewer genuinely apply.
-Reply with only a JSON array of the course codes exactly as listed, for example ["ABC-GB 1234", "XYZ-GB 5678"]."""
+
+Reply with only a JSON object: {{"core": [...], "angle": ... }}
+- "core": up to {n} course codes from lists 1 and 3 whose material is most useful for the situation, most relevant
+  first. Prefer courses they took. Choose a NOT TAKEN course when a relevant course they took has no syllabus (pick
+  the library course closest to it in subject), or when it is clearly more useful than anything they took.
+  Choose fewer if fewer genuinely apply.
+- "angle": one code from list 1 (a course they took) in a clearly different discipline from the core courses that
+  offers a genuinely useful, non-obvious perspective on the situation (for example, an ethics or leadership course
+  on a finance problem). Use null unless the connection would clearly help; most of the time null is right.
+Use the codes exactly as listed."""
 
 
-def pick_courses(situation: str, courses: dict) -> list:
-    """Choose the most relevant courses: ones the alum took, plus related library courses they didn't
-    take when that helps. Returns (key, taken) pairs; every code is checked against the library.
-    Only course codes and titles are sent to the AI here."""
+def pick_courses(situation: str, courses: dict):
+    """Choose the core courses and an optional "different angle" course.
+    Returns (core, angle): core is a list of (key, taken) pairs and angle is a key or None.
+    Every code is checked against the library. Only course codes and titles are sent to the AI here."""
     taken = [k for k, c in courses.items() if c["in_library"]]
     missing = [k for k, c in courses.items() if not c["in_library"]]
     others = [k for k in LIBRARY if k not in courses]
-    if not others and len(taken) <= MAX_COURSES:
-        return [(k, True) for k in taken]
 
     def line(k, title):
-        return f"- {LIBRARY[k]['code'] if k in LIBRARY else k}: {title}"
+        return f"- {LIBRARY[k]['code']}: {title}"
     catalog = "\n".join(
         ["TAKEN:"] + [line(k, courses[k]["title"] or LIBRARY[k]["title"]) for k in taken]
         + ["", "TAKEN, NO SYLLABUS:"] + [f"- {courses[k]['title'] or 'Untitled course'}" for k in missing]
@@ -276,36 +315,45 @@ def pick_courses(situation: str, courses: dict) -> list:
         model=SELECT_MODEL,
     )
     try:
-        raw_codes = json.loads(re.search(r"\[.*?\]", reply, re.S).group(0))
-    except (AttributeError, ValueError):
-        raw_codes = CODE_RE.findall(reply)
-    picked = []
-    for raw in raw_codes:
+        data = json.loads(reply[reply.index("{"):reply.rindex("}") + 1])
+        raw_core, raw_angle = data.get("core") or [], data.get("angle")
+    except (ValueError, AttributeError):
+        raw_core, raw_angle = CODE_RE.findall(reply), None
+    core = []
+    for raw in raw_core if isinstance(raw_core, list) else []:
         key = normalize(str(raw))
-        if key in LIBRARY and key not in [k for k, _ in picked]:  # only courses we hold a syllabus for
-            picked.append((key, key in taken))
+        if key in LIBRARY and key not in [k for k, _ in core]:  # only courses we hold a syllabus for
+            core.append((key, key in taken))
         else:
             log.info("Dropped code from selection: %r", raw)
-    if not picked:
+    core = core[:MAX_COURSES]
+    if not core:
         log.warning("Selection returned no valid codes; using the first courses taken")
-        picked = [(k, True) for k in taken[:MAX_COURSES]]
-    return picked[:MAX_COURSES]
+        core = [(k, True) for k in taken[:MAX_COURSES]]
+    angle = normalize(str(raw_angle)) if raw_angle else None
+    core_departments = {_department(k) for k, _ in core}
+    # The angle must be a course they took, not already chosen, from a different department.
+    if angle and (angle not in taken or angle in [k for k, _ in core] or _department(angle) in core_departments):
+        log.info("Dropped angle course: %r", raw_angle)
+        angle = None
+    return core, (angle if ANGLE_COURSE else None)
 
 
-ANSWER_SYSTEM = """You are Alma, a sharp advisor for graduate business alumni. An alum describes a task or problem at work. You get syllabi of courses they took, and sometimes of related courses they didn't take. Give them an executive-grade briefing: the juice first, no newsletter prose.
+ANSWER_SYSTEM = """You are Alma, a sharp advisor for graduate business alumni. An alum describes a task or problem at work. You get syllabi of courses they took or related courses, each tagged with how it relates to the alum. Give them an executive-grade briefing: the juice first, no newsletter prose.
 
 Reply with ONLY a JSON object, no other text, with these keys:
 
-"executive_summary": exactly 3 bullets, each under 25 words, each a confident directive: what to do, the method or framework to use, and which class it comes from. The first bullet names the most relevant class and what it taught that applies. Never say they studied a course whose syllabus has taken="no".
+"executive_summary": exactly 3 bullets, each under 25 words, each a confident directive: what to do, the method or framework to use, and which class it comes from. The first bullet names the most relevant class and what it taught that applies. Never say they studied a course unless its relation is "own".
 "metrics": 0 to 3 figures that prove the payoff of a specific action you recommend in the executive summary, each
   {"figure": a plain percentage, multiple or money amount exactly as the source reports it, at most 8 characters, e.g. "43%", "2x", "$1.2M",
    "claim": one sentence under 18 words that ties the action to the result and contains the figure, e.g. "Teams that interviewed users before building cut redesign costs by 50%",
    "so_what": one sentence under 18 words on how to use this figure in their task, e.g. "Open your report with this to justify funding the interviews",
    "source": the organization or author, the report title and year,
    "url": the page it came from or ""}.
-"courses": one entry per course that genuinely applies, at most 3, best first. Each is
+"courses": one entry per syllabus that genuinely applies, best first, with an angle="yes" course last. Each is
   {"code": <the code from the syllabus tag>,
-   "applies": 1 to 2 sentences: what from this class applies to their task, naming the specific frameworks or methods,
+   "applies": 1 to 2 sentences: what from this class applies to their task, naming the specific frameworks or methods. For an angle="yes" course, explain the non-obvious connection: why this other discipline sheds useful light on their task,
+   "apply": 2 to 3 bullets, each under 25 words: concrete ways to apply this course's frameworks and methods to their task, specific enough to act on this week,
    "sessions": the 1 or 2 most relevant sessions, each {"date": month/day such as "3/14" or "", "topic": short topic, "reading": e.g. "Keller, Strategic Brand Management, Ch. 9-10" or "", "case": case name or "", "speaker": e.g. "Seth Farbman, former CMO of Spotify and Gap" or ""}}
 "concepts": 3 to 5 items, each {"name": concept or method, "use": one sentence on exactly how to use it for their task}.
 "next_steps": 3 concrete actions for this week, each under 20 words.
@@ -317,7 +365,12 @@ Rules:
 - Metrics: use web search to find real, well-documented figures from named studies, firms or authors that measure the result of doing what you recommend (for example, the payoff of user interviews or early testing), not general industry trends. Prefer research from firms such as McKinsey, Bain, BCG, Forrester and Gartner and from Harvard Business Review. Cite the original study or report, not a blog or secondhand summary of it. Never invent or estimate a statistic. If you can't find a solid one, return fewer metrics or none.
 - Only use figures that the source states as a plain percentage, a multiple or a money amount. Skip figures reported as percentage-point differences, basis points or index scores, and never convert one kind of figure into another.
 - No citation markup or tags anywhere in your JSON; put sources only in the source, url and sources fields.
-- A syllabus with taken="no" is a related course the alum did not take: present it as worth exploring (for example "Financial Statement Analysis, a related course, covers this in..."), never as something they studied.
+- How to name each course depends on its relation tag. Use the semester, professor and session date given in the tag and syllabus, and leave out any the syllabus lacks:
+  relation="own": the alum's own section. "You studied this in Brand Strategy with Professor Eberhardt (Spring 2026), in the 3/14 class on..."
+  relation="other_section": same semester, a different section from the alum's. "The Spring 2026 offering of Brand Strategy taught by Professor Blackman covered this in the 3/14 class on..."
+  relation="other_semester": another semester. "The Fall 2025 offering of Brand Strategy, taught by Professor Blackman, covered this in the 10/18 class on..."
+  relation="related": a related course the alum did not take. "Financial Statement Analysis, a related course, covers this in its Fall 2026 offering taught by Professor Yeo, in the 9/15 class on..."
+- An angle="yes" course is included only to bring a different discipline's perspective; keep its connection grounded in what the syllabus actually covers, and leave it out of "courses" if the connection turns out to be weak.
 - Readings: expand abbreviations such as SBM using the syllabus's textbook list.
 - Only cite sessions, dates, readings, cases and speakers that appear in the syllabi. Leave out a course that doesn't genuinely apply.
 - If no course applies, use "courses": [] and still give everything else.
@@ -360,27 +413,29 @@ def parse_answer(raw: str, chosen: list):
         return None
     if not isinstance(data, dict):
         return None
-    meta = {k: (o, c, t) for k, o, c, t in chosen}
+    meta = {k: (o, relation, angle) for k, o, relation, angle in chosen}
     courses = []
-    for item in _items(data.get("courses"), MAX_COURSES):
+    for item in _items(data.get("courses"), MAX_COURSES + 1):
         key = normalize(_text(item.get("code")))
         if key not in meta or any(c["key"] == key for c in courses):
             continue
-        offering, own, taken = meta[key]
+        offering, relation, angle = meta[key]
         courses.append({
             "key": key,
             "code": LIBRARY[key]["code"],
             "title": offering["title"] or LIBRARY[key]["title"],
             "professor": offering["professor"],
             "semester": term_label(offering["term"]) if offering["term"] else "",
-            "own_class": own and taken,
-            "taken": taken,
+            "relation": relation,
+            "angle": angle,
             "applies": _text(item.get("applies")),
+            "apply": _strings(item.get("apply"), 3),
             "sessions": [{"date": _text(s.get("date"), 10), "topic": _text(s.get("topic"), 200),
                           "reading": _text(s.get("reading"), 200), "case": _text(s.get("case"), 200),
                           "speaker": _text(s.get("speaker"), 200)}
                          for s in _items(item.get("sessions"), 2) if _text(s.get("topic"))],
         })
+    courses.sort(key=lambda c: c["angle"])  # the different-angle course goes last
     for c in courses:
         del c["key"]
     return {
@@ -399,12 +454,12 @@ def parse_answer(raw: str, chosen: list):
 
 
 def write_answer(situation: str, chosen: list) -> str:
-    """chosen: list of (key, offering, professor_confirmed, taken). Returns the model's raw JSON text."""
+    """chosen: list of (key, offering, relation, angle). Returns the model's raw JSON text."""
     docs = []
-    for key, offering, confirmed, taken in chosen:
+    for key, offering, relation, angle in chosen:
         course = LIBRARY[key]
         title = offering["title"] or course["title"]
-        attrs = f'taken="{"yes" if taken else "no"}" student_section="{"yes" if confirmed and taken else "no"}"'
+        attrs = f'relation="{relation}" angle="{"yes" if angle else "no"}"'
         if offering["term"]:
             attrs += f' semester="{term_label(offering["term"])}"'
         if offering["professor"]:
@@ -446,15 +501,11 @@ def health():
                    syllabi=sum(len(c["offerings"]) for c in LIBRARY.values()))
 
 
-@app.post("/ask")
-def ask():
-    situation = (request.form.get("situation") or "").strip()[:MAX_SITUATION_CHARS]
+def read_transcript_upload():
+    """(courses, error response). Reads the uploaded transcript and keeps only course codes, titles and semesters."""
     upload = request.files.get("transcript")
-    if not situation:
-        return error("Please describe your situation at work.", 400)
     if upload is None or not upload.filename:
-        return error("Please upload your transcript.", 400)
-
+        return None, error("Please upload your transcript.", 400)
     data = upload.read()
     name = upload.filename.lower()
     try:
@@ -463,37 +514,72 @@ def ask():
         elif name.endswith(".txt"):
             transcript = data.decode("utf-8", errors="replace")
         else:
-            return error("Please upload the transcript as a PDF or .txt file.", 400)
+            return None, error("Please upload the transcript as a PDF or .txt file.", 400)
     except Exception:
         log.exception("Could not read uploaded transcript")
-        return error("We couldn't read that transcript file.", 400)
-
+        return None, error("We couldn't read that transcript file.", 400)
     courses = courses_in_transcript(transcript)
     del transcript, data  # nothing but codes, titles and semesters is kept past this point
+    return courses, None
+
+
+@app.post("/pick")
+def pick():
+    """Step 1: choose the courses and say which ones need a professor selection."""
+    situation = (request.form.get("situation") or "").strip()[:MAX_SITUATION_CHARS]
+    if not situation:
+        return error("Please describe your situation at work.", 400)
     if not LIBRARY:
         return error("The syllabus library is empty, so Alma can't answer yet.", 503)
+    courses, failure = read_transcript_upload()
+    if failure:
+        return failure
     if not courses:
         return error("We couldn't find any courses on this transcript.", 422)
-
     try:
-        picked = pick_courses(situation, courses)
-        chosen = [(k, *choose_offering(k, courses[k]["term"] if taken else None), taken) for k, taken in picked]
+        core, angle = pick_courses(situation, courses)
+    except Exception:
+        log.exception("Course selection failed")
+        return error("The AI service didn't respond. Please try again in a moment.", 502)
+    plans = [plan_course(k, taken, courses[k]["term"] if taken else None, False) for k, taken in core]
+    if angle:
+        plans.append(plan_course(angle, True, courses[angle]["term"], True))
+    return jsonify(
+        plan=plans,
+        courses_found=len([k for k, c in courses.items() if c["in_library"]]),
+        courses_without_syllabus=len([k for k, c in courses.items() if not c["in_library"]]),
+    )
+
+
+STATUSES = {"own", "other_section", "other_semester", "related"}
+
+
+@app.post("/answer")
+def answer():
+    """Step 2: write the briefing from the chosen syllabi. Every course and syllabus is checked against the library."""
+    body = request.get_json(silent=True) or {}
+    situation = _text(body.get("situation"), MAX_SITUATION_CHARS)
+    if not situation:
+        return error("Please describe your situation at work.", 400)
+    chosen, seen = [], set()
+    for item in _items(body.get("plan"), MAX_COURSES + 1):
+        key, offering_id, status = _text(item.get("key"), 40), _text(item.get("offering"), 200), item.get("status")
+        found = OFFERINGS.get(offering_id)
+        if not found or found[0] != key or status not in STATUSES or key in seen:
+            return error("Something went wrong with the course choices. Please ask again.", 400)
+        seen.add(key)
+        chosen.append((key, found[1], status, bool(item.get("angle"))))
+    if not chosen:
+        return error("No courses were chosen. Please ask again.", 400)
+    try:
         raw = write_answer(situation, chosen)
     except Exception:
         log.exception("LLM call failed")
         return error("The AI service didn't respond. Please try again in a moment.", 502)
-
     briefing = parse_answer(raw, chosen)
     if briefing is None:
         log.warning("Answer was not valid JSON; sending it as plain text")
-    return jsonify(
-        courses_found=[LIBRARY[k]["code"] for k, c in courses.items() if c["in_library"]],
-        courses_without_syllabus=len([k for k, c in courses.items() if not c["in_library"]]),
-        courses_used=[{"code": LIBRARY[k]["code"], "title": o["title"] or LIBRARY[k]["title"], "taken": t}
-                      for k, o, c, t in chosen],
-        briefing=briefing,
-        answer=None if briefing else raw,
-    )
+    return jsonify(briefing=briefing, answer=None if briefing else raw)
 
 
 if __name__ == "__main__":
