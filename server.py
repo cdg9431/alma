@@ -43,7 +43,7 @@ SYLLABI_DIR = Path(os.environ.get("SYLLABI_DIR", BASE_DIR / "syllabi")).resolve(
 # trim_syllabi.py also packs the whole library into this one file, which uploads to GitHub easily.
 SYLLABI_ZIP = Path(os.environ.get("SYLLABI_ZIP", BASE_DIR / "syllabi.zip")).resolve()
 MODEL = os.environ.get("ALMA_MODEL", "claude-sonnet-5-5")  # writes the answer; set to claude-opus-5-5 for the strongest model
-SELECT_MODEL = os.environ.get("SELECT_MODEL", "claude-haiku-5-5")  # picks the relevant courses (a simple job)
+SELECT_MODEL = os.environ.get("SELECT_MODEL", "claude-sonnet-5-5")  # picks the relevant courses
 # Web search lets the answer back key concepts with real, sourced figures. Set ALMA_WEB_SEARCH=off to disable.
 WEB_SEARCH = os.environ.get("ALMA_WEB_SEARCH", "on").lower() != "off"
 WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
@@ -279,20 +279,27 @@ def ask_llm(system: str, user: str, max_tokens: int, model: str = None, web_sear
 
 
 SELECT_SYSTEM = """You help a graduate alum find which courses relate to a task or problem at work.
-You get their situation and three lists of courses (code and title):
-1. TAKEN: courses they took that have a syllabus in our library.
+You get their situation and three lists of courses:
+1. TAKEN: courses they took that have a syllabus in our library, each with a short description from its syllabus.
 2. TAKEN, NO SYLLABUS: courses they took that we have no syllabus for. These are context only: never choose them.
 3. NOT TAKEN: other courses in our library.
 
 Reply with only a JSON object: {{"core": [...], "angle": ... }}
-- "core": up to {n} course codes from lists 1 and 3 whose material is most useful for the situation, most relevant
-  first. Prefer courses they took. Choose a NOT TAKEN course when a relevant course they took has no syllabus (pick
+- "core": up to {n} course codes from lists 1 and 3 whose material most directly addresses the situation, most relevant
+  first. Judge by what each course actually teaches (its description), not by surface keywords. Prefer courses they took. Choose a NOT TAKEN course when a relevant course they took has no syllabus (pick
   the library course closest to it in subject), or when it is clearly more useful than anything they took.
   Choose fewer if fewer genuinely apply.
 - "angle": one code from list 1 (a course they took) in a clearly different discipline from the core courses that
   offers a genuinely useful, non-obvious perspective on the situation (for example, an ethics or leadership course
   on a finance problem). Use null unless the connection would clearly help; most of the time null is right.
 Use the codes exactly as listed."""
+
+
+def describe(key: str, words: int = 40) -> str:
+    """The opening of a course's syllabus description, for choosing courses by what they teach."""
+    body = LIBRARY[key]["offerings"][-1]["body"]
+    text = re.sub(r"^#+.*$", " ", body, flags=re.M)  # drop headings
+    return " ".join(text.split()[:words]) + "..."
 
 
 def pick_courses(situation: str, courses: dict):
@@ -306,14 +313,14 @@ def pick_courses(situation: str, courses: dict):
     def line(k, title):
         return f"- {LIBRARY[k]['code']}: {title}"
     catalog = "\n".join(
-        ["TAKEN:"] + [line(k, courses[k]["title"] or LIBRARY[k]["title"]) for k in taken]
+        ["TAKEN:"] + [line(k, courses[k]["title"] or LIBRARY[k]["title"]) + f" ({describe(k)})" for k in taken]
         + ["", "TAKEN, NO SYLLABUS:"] + [f"- {courses[k]['title'] or 'Untitled course'}" for k in missing]
         + ["", "NOT TAKEN:"] + [line(k, LIBRARY[k]["title"]) for k in others]
     )
     reply = ask_llm(
         SELECT_SYSTEM.format(n=MAX_COURSES),
         f"<situation>\n{situation}\n</situation>\n\n<courses>\n{catalog}\n</courses>",
-        max_tokens=300,
+        max_tokens=400,
         model=SELECT_MODEL,
     )
     try:
