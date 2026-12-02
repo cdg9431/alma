@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alma</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #F3F5F4;
+    --surface: #FFFFFF;
+    --ink: #15211C;
+    --muted: #55625C;
+    --line: #E1E6E3;
+    --accent: #1F5C46;
+    --accent-ink: #FFFFFF;
+    --accent-soft: #E3EEE8;
+    --stat: #8A4B12;
+    --stat-soft: #FBF1E6;
+    --radius: 16px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font-family: "Plus Jakarta Sans", system-ui, sans-serif; line-height: 1.55; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 40px 20px 80px; }
+
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 28px; }
+  .logo { width: 44px; height: 44px; border-radius: 13px; background: var(--accent); color: var(--accent-ink);
+          display: grid; place-items: center; font-weight: 800; font-size: 20px; }
+  header h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+  header p { margin: 0; color: var(--muted); font-size: 14px; }
+
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; }
+  form.card { display: grid; gap: 18px; }
+  .field-label { font-weight: 700; font-size: 14px; margin-bottom: 8px; display: block; }
+
+  .drop { display: flex; align-items: center; gap: 14px; border: 1.5px dashed #C4CEC9; border-radius: 12px;
+          padding: 16px; cursor: pointer; transition: border-color .15s, background .15s; }
+  .drop:hover, .drop.has-file { border-color: var(--accent); background: var(--accent-soft); }
+  .drop svg { flex-shrink: 0; color: var(--accent); }
+  .drop strong { display: block; font-size: 14.5px; }
+  .drop span { color: var(--muted); font-size: 13px; }
+  .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+  .privacy { display: flex; gap: 8px; color: var(--muted); font-size: 12.5px; margin-top: 8px; }
+  .privacy svg { flex-shrink: 0; margin-top: 2px; }
+
+  textarea { width: 100%; min-height: 110px; font: inherit; font-size: 15px; padding: 12px 14px; resize: vertical;
+             border: 1px solid #CBD3CF; border-radius: 12px; color: var(--ink); }
+  textarea:focus, .drop:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  button.primary { justify-self: start; min-height: 46px; padding: 0 22px; border: 0; border-radius: 12px;
+                   background: var(--accent); color: var(--accent-ink); font: inherit; font-weight: 700;
+                   font-size: 15px; cursor: pointer; }
+  button.primary:disabled { opacity: .55; cursor: wait; }
+
+  /* progress */
+  .progress { margin-top: 24px; display: none; }
+  .progress.on { display: block; }
+  .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .steps li { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 14.5px; }
+  .steps li .dot { width: 18px; height: 18px; border-radius: 50%; border: 2px solid #C4CEC9; flex-shrink: 0; }
+  .steps li.active { color: var(--ink); font-weight: 600; }
+  .steps li.active .dot { border-color: var(--accent); border-top-color: transparent; animation: spin .8s linear infinite; }
+  .steps li.done .dot { background: var(--accent); border-color: var(--accent); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .error { margin-top: 24px; padding: 14px 16px; border-radius: 12px; background: #FDECEC; color: #8B1C1C; font-weight: 600; }
+
+  /* result */
+  #result { margin-top: 32px; display: grid; gap: 18px; }
+  .section-title { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
+                   color: var(--muted); margin: 10px 0 -6px; }
+
+  .exec { background: var(--accent); color: var(--accent-ink); border: 0; }
+  .exec .label { font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; opacity: .8; margin-bottom: 10px; }
+  .exec ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+  .exec li { display: grid; grid-template-columns: 22px 1fr; gap: 10px; font-size: 16.5px; font-weight: 600; line-height: 1.45; }
+  .exec li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #9FD3B9; margin: 9px 0 0 6px; }
+
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+  .metric { background: var(--stat-soft); border: 1px solid #F0DCC6; border-radius: var(--radius); padding: 20px; display: flex; flex-direction: column; gap: 6px; }
+  .metric .fig { font-size: 40px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; color: var(--stat); }
+  .metric .label { font-size: 16px; font-weight: 800; color: var(--ink); line-height: 1.3; }
+  .metric .claim { font-size: 13.5px; color: var(--muted); }
+  .metric .claim b { color: var(--stat); }
+  .metric .src { font-size: 12.5px; color: var(--stat); margin-top: auto; padding-top: 6px; }
+  .metric .src a { color: inherit; }
+
+  .course .eyebrow { font-size: 13px; color: var(--muted); font-weight: 600; }
+  .course .title { font-size: 22px; font-weight: 800; letter-spacing: -0.02em; margin: 2px 0 10px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .chip { display: inline-flex; align-items: center; font-size: 12.5px; font-weight: 600; padding: 4px 10px;
+          border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: #2B3832; }
+  .chip.yours { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .chip.related { background: var(--stat-soft); border-color: #F0DCC6; color: var(--stat); }
+  .course .applies { margin: 0 0 14px; font-size: 15px; color: #2B3832; }
+  .sessions { display: grid; gap: 10px; }
+  .sess { display: grid; grid-template-columns: 54px 1fr; gap: 14px; align-items: center; padding: 10px; border-radius: 12px; background: var(--bg); }
+  .date { width: 54px; border-radius: 10px; overflow: hidden; text-align: center; background: var(--surface); border: 1px solid var(--line); }
+  .date .m { background: var(--accent); color: var(--accent-ink); font-size: 10.5px; font-weight: 800; letter-spacing: .08em; padding: 2px 0; }
+  .date .d { font-size: 20px; font-weight: 800; padding: 2px 0 4px; }
+  .date.none .d { font-size: 11px; color: var(--muted); padding: 10px 0; }
+  .sess .topic { font-weight: 700; font-size: 15px; }
+  .sess .facts { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 4px; font-size: 13px; color: var(--muted); }
+  .sess .facts span { display: inline-flex; align-items: center; gap: 5px; }
+  .sess .facts svg { color: var(--accent); flex-shrink: 0; }
+
+  .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .concepts { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+  .concepts li b { display: block; font-size: 15px; }
+  .concepts li span { font-size: 14px; color: var(--muted); }
+  ol.next { margin: 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 12px; }
+  ol.next li { counter-increment: step; display: grid; grid-template-columns: 28px 1fr; gap: 10px; align-items: start; font-size: 14.5px; }
+  ol.next li::before { content: counter(step); width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--accent);
+                       color: var(--accent); font-weight: 800; display: grid; place-items: center; font-size: 12.5px; }
+  .card h3 { margin: 0 0 12px; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+
+  .sources a { color: var(--accent); font-size: 13.5px; }
+  .sources ul { margin: 6px 0 0; padding-left: 18px; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .plain { white-space: pre-wrap; }
+  @media (max-width: 640px) { .two { grid-template-columns: 1fr; } .metric .fig { font-size: 34px; } }
+
+  @media (max-width: 560px) {
+    .wrap { padding: 24px 16px 60px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo" aria-hidden="true">A</div>
+    <div>
+      <h1>Alma</h1>
+      <p>What you learned, right when you need it.</p>
+    </div>
+  </header>
+
+  <form id="ask-form" class="card">
+    <div>
+      <span class="field-label">Your transcript</span>
+      <label class="drop" id="drop">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
+        <div>
+          <strong id="drop-title">Choose your transcript</strong>
+          <span id="drop-sub">PDF or .txt</span>
+        </div>
+        <input id="transcript" name="transcript" type="file" accept=".pdf,.txt" required>
+      </label>
+      <div class="privacy">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+        <span>Alma reads only the course codes and titles on your transcript. Your name, student ID, grades and other personal details are never sent to the AI, and your transcript is not stored.</span>
+      </div>
+    </div>
+
+    <div>
+      <label class="field-label" for="situation">What are you working on?</label>
+      <textarea id="situation" name="situation" required>I've been asked to get a better understanding of our users and write a report that will shape product development. Did I learn anything about this in school?</textarea>
+    </div>
+
+    <button class="primary" type="submit">Ask Alma</button>
+  </form>
+
+  <div class="progress" id="progress" role="status" aria-live="polite">
+    <ul class="steps">
+      <li><span class="dot"></span>Reading your courses</li>
+      <li><span class="dot"></span>Finding the classes that fit</li>
+      <li><span class="dot"></span>Writing your briefing</li>
+    </ul>
+  </div>
+  <div id="error"></div>
+  <div id="result"></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const form = $("ask-form"), progress = $("progress"), resultEl = $("result"), errorEl = $("error");
+const MONTHS = ["JAN","FEB","MAR","APR","MAY","JUN","JUL","AUG","SEP","OCT","NOV","DEC"];
+
+// Small helper: every piece of AI text is inserted as text, never as HTML.
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+const ICONS = {
+  book: '<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>',
+  case: '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 13h18"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
+};
+function fact(iconName, text) {
+  const s = el("span");
+  s.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICONS[iconName] + "</svg>";
+  s.append(document.createTextNode(text));  // AI text inserted as text only
+  return s;
+}
+
+function dateTile(date) {
+  const tile = el("div", "date");
+  const m = /^(\d{1,2})\/(\d{1,2})/.exec(date || "");
+  if (m && MONTHS[+m[1] - 1]) tile.append(el("div", "m", MONTHS[+m[1] - 1]), el("div", "d", String(+m[2])));
+  else { tile.classList.add("none"); tile.append(el("div", "d", "Session")); }
+  return tile;
+}
+
+function courseCard(c) {
+  const card = el("section", "card course");
+  const eyebrow = !c.taken ? "A related course you didn't take"
+    : c.own_class ? "You studied this in" : `Covered in the ${c.semester || "another"} offering of`;
+  card.append(el("div", "eyebrow", eyebrow));
+  card.append(el("div", "title", c.title));
+  const chips = el("div", "chips");
+  if (c.own_class) chips.append(el("span", "chip yours", "Your class"));
+  if (!c.taken) chips.append(el("span", "chip related", "Related course"));
+  if (c.professor) chips.append(el("span", "chip", "Professor " + c.professor.replace(/^(prof\.?|professor)\s+/i, "")));
+  if (c.semester) chips.append(el("span", "chip", c.semester));
+  chips.append(el("span", "chip", c.code));
+  card.append(chips);
+  if (c.applies) card.append(el("p", "applies", c.applies));
+  if (c.sessions.length) {
+    const list = el("div", "sessions");
+    for (const s of c.sessions) {
+      const row = el("div", "sess");
+      row.append(dateTile(s.date));
+      const body = el("div");
+      body.append(el("div", "topic", s.topic));
+      const facts = el("div", "facts");
+      if (s.reading) facts.append(fact("book", s.reading));
+      if (s.case) facts.append(fact("case", s.case));
+      if (s.speaker) facts.append(fact("mic", s.speaker));
+      if (facts.childElementCount) body.append(facts);
+      row.append(body);
+      list.append(row);
+    }
+    card.append(list);
+  }
+  return card;
+}
+
+function render(data) {
+  resultEl.replaceChildren();
+  const b = data.briefing;
+  if (!b) { resultEl.append(el("div", "card plain", data.answer || "No answer came back.")); return; }
+
+  if (b.executive_summary.length) {
+    const ex = el("section", "card exec");
+    ex.append(el("div", "label", "Executive summary"));
+    const ul = el("ul"); b.executive_summary.forEach((t) => ul.append(el("li", null, t)));
+    ex.append(ul); resultEl.append(ex);
+  }
+
+  if (b.metrics.length) {
+    resultEl.append(el("div", "section-title", "By the numbers"));
+    const grid = el("div", "metrics");
+    for (const m of b.metrics) {
+      const tile = el("div", "metric");
+      tile.append(el("div", "fig", m.figure));
+      if (m.claim) tile.append(el("div", "label", m.claim));
+      if (m.so_what) { const sw = el("div", "claim"); sw.append(el("b", null, "For your report: "), document.createTextNode(m.so_what)); tile.append(sw); }
+      const src = el("div", "src");
+      if (m.url) { const a = el("a", null, m.source); a.href = m.url; a.target = "_blank"; a.rel = "noopener noreferrer"; src.append(a); }
+      else src.textContent = m.source;
+      tile.append(src); grid.append(tile);
+    }
+    resultEl.append(grid);
+  }
+
+  resultEl.append(el("div", "section-title", "From your classes"));
+  if (b.courses.length) b.courses.forEach((c) => resultEl.append(courseCard(c)));
+  else resultEl.append(el("div", "card", "None of your courses in our library covered this directly."));
+
+  if (b.concepts.length || b.next_steps.length) {
+    const two = el("div", "two");
+    if (b.concepts.length) {
+      const card = el("div", "card"); card.append(el("h3", null, "Key concepts"));
+      const ul = el("ul", "concepts");
+      b.concepts.forEach((c) => { const li = el("li"); li.append(el("b", null, c.name), el("span", null, c.use)); ul.append(li); });
+      card.append(ul); two.append(card);
+    }
+    if (b.next_steps.length) {
+      const card = el("div", "card"); card.append(el("h3", null, "Next steps this week"));
+      const ol = el("ol", "next"); b.next_steps.forEach((t) => ol.append(el("li", null, t)));
+      card.append(ol); two.append(card);
+    }
+    resultEl.append(two);
+  }
+
+  if (b.sources.length) {
+    const box = el("div", "sources meta"); box.append(el("span", null, "Sources:"));
+    const ul = el("ul");
+    b.sources.forEach((s) => { const li = el("li"); const a = el("a", null, s.title); a.href = s.url; a.target = "_blank"; a.rel = "noopener noreferrer"; li.append(a); ul.append(li); });
+    box.append(ul); resultEl.append(box);
+  }
+  const n = data.courses_found.length, missing = data.courses_without_syllabus || 0;
+  resultEl.append(el("div", "meta", `Found ${n} of your course${n === 1 ? "" : "s"} in the syllabus library`
+    + (missing ? `; ${missing} more aren't in it yet, so Alma may suggest related courses instead.` : ".")));
+}
+
+// The question box starts with the example, then remembers the last question asked (on this computer only).
+try {
+  const saved = localStorage.getItem("alma-last-question");
+  if (saved) $("situation").value = saved;
+} catch (e) { /* storage unavailable: keep the example */ }
+$("situation").addEventListener("input", (e) => {
+  try { localStorage.setItem("alma-last-question", e.target.value); } catch (err) {}
+});
+
+// Show the chosen file's name in the upload box.
+$("transcript").addEventListener("change", (e) => {
+  const f = e.target.files[0];
+  $("drop").classList.toggle("has-file", !!f);
+  $("drop-title").textContent = f ? f.name : "Choose your transcript";
+  $("drop-sub").textContent = f ? "Ready" : "PDF or .txt";
+});
+
+let timers = [];
+function setStep(i) {
+  progress.querySelectorAll("li").forEach((li, n) => {
+    li.classList.toggle("done", n < i);
+    li.classList.toggle("active", n === i);
+  });
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = form.querySelector("button");
+  button.disabled = true;
+  resultEl.replaceChildren(); errorEl.replaceChildren();
+  progress.classList.add("on"); setStep(0);
+  timers = [setTimeout(() => setStep(1), 1500), setTimeout(() => setStep(2), 5000)];
+  try {
+    const response = await fetch("/ask", { method: "POST", body: new FormData(form) });
+    const data = await response.json();
+    if (!response.ok) { errorEl.append(el("div", "error", data.error || "Something went wrong.")); return; }
+    render(data);
+    resultEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) {
+    errorEl.append(el("div", "error", "Couldn't reach Alma. Is the server still running?"));
+  } finally {
+    timers.forEach(clearTimeout);
+    progress.classList.remove("on");
+    button.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
