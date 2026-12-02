@@ -288,12 +288,13 @@ TECH is Technology and Operations, ACCT is Accounting, OPMG is Operations, ECON 
 courses). Use the department as a strong signal of what a course covers, alongside its title and description.
 
 Reply with only a JSON object: {{"taken": [...], "also": [...]}}
-- "taken": codes from list 1, best first. Always include at least 1 course marked "[your semester]": the most relevant
-  one, even if it is only loosely related. Prefer "[your semester]" courses in general. Add more (up to {n}) only if
-  their material genuinely helps. Judge by what each course
-  actually teaches, not by keywords in its title.
-- "also": codes from list 3, the most relevant courses they didn't take, exactly enough to make {n} courses in total
-  (so [] when "taken" already has {n}).
+- "taken": up to {n} codes from list 1, best first: every course they took whose material is relevant to the
+  situation, even partly. Fill all {n} slots from list 1 whenever {n} of their courses have relevant material; their
+  own courses always come before courses they didn't take. Always include at least 1 course marked "[your semester]"
+  (the most relevant one, even if only loosely related) and prefer those in general. Judge by what each course
+  actually teaches (its description and session topics), not by keywords in its title.
+- "also": codes from list 3, the most relevant courses they didn't take, only to fill slots that list 1 can't: exactly
+  enough to make {n} courses in total (so [] when "taken" already has {n}).
 Together "taken" and "also" must always make exactly {n} courses. Use the codes exactly as listed.
 
 A reviewer will check your choice: it restates the situation and the courses you chose, and rejects any course whose
@@ -304,7 +305,8 @@ You get the situation, the courses that were chosen (with descriptions), and the
 Reply with only a JSON object:
 {"summary": one sentence in the form "The user asked about ...; the courses chosen were ...",
  "reject": codes of chosen courses that a knowledgeable professor would say don't help with this situation. Keep a
-           course whose material is genuinely useful even if it isn't a perfect match; reject only poor fits,
+           course whose material is genuinely useful even if it isn't a perfect match, and keep a course the alum
+           took whenever its material is relevant even in part; reject only poor fits,
  "missed": codes from the alum's other courses whose material is clearly more relevant than a chosen course,
  (Note: at least one course the alum took is always shown. If you reject it, name a better one of theirs in "missed".)
  "ok": true only if "reject" and "missed" are both empty,
@@ -315,6 +317,22 @@ def describe(key: str, words: int = 40) -> str:
     """The opening of a course's syllabus description, for choosing courses by what they teach."""
     body = LIBRARY[key]["offerings"][-1]["body"]
     text = re.sub(r"^#+.*$", " ", body, flags=re.M)  # drop headings
+    return " ".join(text.split()[:words]) + "..."
+
+
+def describe_full(key: str, words: int = 110) -> str:
+    """For the alum's own courses: the description's opening plus the session topics, so the picker can see what the
+    course actually covered week by week."""
+    body = LIBRARY[key]["offerings"][-1]["body"]
+    desc = describe(key, 30).rstrip(".")
+    sessions = body.split("## Sessions", 1)[1] if "## Sessions" in body else ""
+    sessions = sessions.split("\n## ", 1)[0]
+    topics = []
+    for line in sessions.splitlines():
+        m = re.match(r"\s*-\s*[^:]{0,40}:\s*(.+)", line)
+        if m:
+            topics.append(re.split(r"\.\s*(?:Covers|Readings?|Cases?|Guest)\b", m.group(1))[0].strip())
+    text = desc + (". Sessions: " + "; ".join(topics) if topics else "")
     return " ".join(text.split()[:words]) + "..."
 
 
@@ -347,7 +365,7 @@ def pick_courses(situation: str, courses: dict, feedback: str = "", rejected=fro
     def line(k, title):
         return f"- {LIBRARY[k]['code']}: {title} ({describe(k, 25)})"
     catalog = "\n".join(
-        ["TAKEN:"] + [line(k, courses[k]["title"] or LIBRARY[k]["title"])
+        ["TAKEN:"] + [f"- {LIBRARY[k]['code']}: {courses[k]['title'] or LIBRARY[k]['title']} ({describe_full(k)})"
                       + (" [your semester]" if has_their_semester(k, courses) else "") for k in taken]
         + ["", "TAKEN, NO SYLLABUS:"] + [f"- {courses[k]['title'] or 'Untitled course'}" for k in missing]
         + ["", "NOT TAKEN:"] + [line(k, LIBRARY[k]["title"]) for k in others]
@@ -371,7 +389,8 @@ def pick_courses(situation: str, courses: dict, feedback: str = "", rejected=fro
 
 def check_selection(situation: str, courses: dict, picks: list) -> dict:
     """The reviewer: restates the question and the picks, and rejects courses that don't directly help."""
-    chosen = "\n".join(f"- {LIBRARY[k]['code']}: {LIBRARY[k]['title']} ({describe(k)})" for k, _ in picks)
+    chosen = "\n".join(f"- {LIBRARY[k]['code']}: {LIBRARY[k]['title']} ({describe_full(k)})"
+                       + (" [a course the alum took]" if t else "") for k, t in picks)
     picked = {k for k, _ in picks}
     other = "\n".join(f"- {LIBRARY[k]['code']}: {courses[k]['title'] or LIBRARY[k]['title']} ({describe(k, 20)})"
                       for k, c in courses.items() if c["in_library"] and k not in picked)
@@ -384,6 +403,11 @@ def check_selection(situation: str, courses: dict, picks: list) -> dict:
     log.info("Selection review: %s | ok=%s | %s", data.get("summary"), data.get("ok"), data.get("reason"))
     return data
 
+
+MORE_THEIRS_SYSTEM = """You help a graduate alum find which of the courses they took relate to a task or problem at work.
+You get their situation and some of their courses, each with its description and session topics.
+Reply with only a JSON array of up to {n} codes from the list whose material is relevant to the situation, even
+partly, most relevant first. Use [] if none of them is relevant at all."""
 
 FILL_SYSTEM = """You help a graduate alum find courses related to a task or problem at work. You get their situation and
 a list of courses from our library, each with a short description. Course codes start with the
@@ -405,6 +429,29 @@ def choose_from(situation: str, candidates: list, n: int) -> list:
         codes = CODE_RE.findall(reply)
     keys = [k for k in dict.fromkeys(_codes(codes)) if k in candidates][:n]
     return keys or candidates[:n]
+
+
+def more_theirs(situation: str, courses: dict, picks: list, exclude: set) -> list:
+    """Before reaching for courses they didn't take, look again among the alum's own remaining courses."""
+    need = MAX_COURSES - sum(1 for _, t in picks if t)
+    have = {k for k, _ in picks}
+    remaining = [k for k, c in courses.items() if c["in_library"] and k not in have and k not in exclude]
+    if need <= 0 or not remaining:
+        return picks
+    listing = "\n".join(f"- {LIBRARY[k]['code']}: {courses[k]['title'] or LIBRARY[k]['title']} ({describe_full(k)})"
+                        for k in remaining)
+    reply = ask_llm(MORE_THEIRS_SYSTEM.format(n=need),
+                    f"<situation>\n{situation}\n</situation>\n\n<courses>\n{listing}\n</courses>",
+                    max_tokens=300, model=SELECT_MODEL)
+    try:
+        codes = json.loads(reply[reply.index("["):reply.rindex("]") + 1])
+    except ValueError:
+        codes = []
+    extra = [(k, True) for k in dict.fromkeys(_codes(codes)) if k in remaining][:need]
+    if extra:
+        log.info("Added more of the alum's own courses: %s", [LIBRARY[k]["code"] for k, _ in extra])
+    theirs = [p for p in picks if p[1]] + extra
+    return (theirs + [p for p in picks if not p[1]])[:MAX_COURSES]
 
 
 def top_up(situation: str, courses: dict, picks: list, exclude: set) -> list:
@@ -431,6 +478,7 @@ def finish(situation: str, courses: dict, picks: list, exclude: set) -> list:
         # Keep their other courses; drop a course they didn't take first to make room.
         others.sort(key=lambda p: not p[1])
         picks = [(mine[0], True)] + others[:MAX_COURSES - 1]
+    picks = more_theirs(situation, courses, picks, exclude)  # their courses fill the slots first
     picks = top_up(situation, courses, picks, exclude)
     picks.sort(key=lambda p: not p[1])
     return picks[:MAX_COURSES]
