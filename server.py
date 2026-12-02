@@ -282,14 +282,17 @@ You get their situation and three lists of courses:
 1. TAKEN: courses they took that have a syllabus in our library, each with a short description from its syllabus.
 2. TAKEN, NO SYLLABUS: courses they took that we have no syllabus for. Context only: never choose these.
 3. NOT TAKEN: other courses in our library, each with a short description.
+Course codes start with the department (for example MKTG is Marketing, MGMT is Management, FINC is Finance,
+TECH is Technology and Operations, ACCT is Accounting, OPMG is Operations, ECON is Economics, COR1 and COR2 are core
+courses). Use the department as a strong signal of what a course covers, alongside its title and description.
 
 Reply with only a JSON object: {{"taken": [...], "also": [...]}}
-- "taken": up to {n} codes from list 1 whose material most directly addresses the situation, best first. Judge by what
-  each course actually teaches, not by keywords in its title. Include a course only if its material genuinely helps;
-  choose fewer (or none) rather than a weak match.
-- "also": codes from list 3, only when they add substantial, directly relevant material: at most 1 normally, or enough
-  to make {n} courses in total when list 1 has fewer than {n} genuinely relevant courses. Otherwise [].
-Use the codes exactly as listed.
+- "taken": codes from list 1, best first. Always include at least 1: the most relevant course they took, even if it
+  is only loosely related. Add more (up to {n}) only if their material genuinely helps. Judge by what each course
+  actually teaches, not by keywords in its title.
+- "also": codes from list 3, the most relevant courses they didn't take, exactly enough to make {n} courses in total
+  (so [] when "taken" already has {n}).
+Together "taken" and "also" must always make exactly {n} courses. Use the codes exactly as listed.
 
 A reviewer will check your choice: it restates the situation and the courses you chose, and rejects any course whose
 material doesn't directly address the situation. Choose so the pairing makes obvious sense.{feedback}"""
@@ -298,9 +301,10 @@ CHECK_SYSTEM = """You review a course-matching step for an alum's work situation
 You get the situation, the courses that were chosen (with descriptions), and the other courses the alum took.
 Reply with only a JSON object:
 {"summary": one sentence in the form "The user asked about ...; the courses chosen were ...",
- "reject": codes of chosen courses whose material does not directly help with the situation (a loose or generic
-           business link is not enough),
+ "reject": codes of chosen courses that a knowledgeable professor would say don't help with this situation. Keep a
+           course whose material is genuinely useful even if it isn't a perfect match; reject only poor fits,
  "missed": codes from the alum's other courses whose material is clearly more relevant than a chosen course,
+ (Note: at least one course the alum took is always shown. If you reject it, name a better one of theirs in "missed".)
  "ok": true only if "reject" and "missed" are both empty,
  "reason": one sentence explaining any problem}"""
 
@@ -349,7 +353,7 @@ def pick_courses(situation: str, courses: dict, feedback: str = "", rejected=fro
     for key in _codes(data.get("taken"))[:MAX_COURSES]:
         if key in taken and key not in [k for k, _ in picks]:
             picks.append((key, True))
-    room = max(1, MAX_COURSES - len(picks))
+    room = MAX_COURSES - len(picks)
     for key in _codes(data.get("also"))[:room]:
         if key in others and key not in [k for k, _ in picks]:
             picks.append((key, False))
@@ -372,22 +376,75 @@ def check_selection(situation: str, courses: dict, picks: list) -> dict:
     return data
 
 
+FILL_SYSTEM = """You help a graduate alum find courses related to a task or problem at work. You get their situation and
+a list of courses from our library, each with a short description. Course codes start with the
+department (MKTG is Marketing, MGMT is Management, FINC is Finance, TECH is Technology and Operations, and so on).
+Reply with only a JSON array of exactly {n} codes from the list, the most relevant first."""
+
+
+def choose_from(situation: str, candidates: list, n: int) -> list:
+    """Ask the AI for the n most relevant of these library courses. Returns validated keys."""
+    if not candidates or n <= 0:
+        return []
+    listing = "\n".join(f"- {LIBRARY[k]['code']}: {LIBRARY[k]['title']} ({describe(k, 25)})" for k in candidates)
+    reply = ask_llm(FILL_SYSTEM.format(n=n),
+                    f"<situation>\n{situation}\n</situation>\n\n<courses>\n{listing}\n</courses>",
+                    max_tokens=300, model=SELECT_MODEL)
+    try:
+        codes = json.loads(reply[reply.index("["):reply.rindex("]") + 1])
+    except ValueError:
+        codes = CODE_RE.findall(reply)
+    keys = [k for k in dict.fromkeys(_codes(codes)) if k in candidates][:n]
+    return keys or candidates[:n]
+
+
+def top_up(situation: str, courses: dict, picks: list, exclude: set) -> list:
+    """Add courses the alum didn't take until there are MAX_COURSES in total."""
+    need = MAX_COURSES - len(picks)
+    if need <= 0:
+        return picks[:MAX_COURSES]
+    have = {k for k, _ in picks}
+    candidates = [k for k in LIBRARY if k not in courses and k not in have and k not in exclude] \
+        or [k for k in LIBRARY if k not in courses and k not in have]
+    return picks + [(k, False) for k in choose_from(situation, candidates, need)]
+
+
+def finish(situation: str, courses: dict, picks: list, exclude: set) -> list:
+    """Always exactly MAX_COURSES, with at least one course the alum took, and theirs first."""
+    picks = list(dict.fromkeys(picks))
+    theirs = [k for k, c in courses.items() if c["in_library"]]
+    if theirs and not any(taken for _, taken in picks):
+        # None of theirs survived: add their most relevant one anyway, in place of the last other course.
+        mine = choose_from(situation, [k for k in theirs if k not in exclude] or theirs, 1)
+        picks = [(mine[0], True)] + [p for p in picks if p[0] != mine[0]][:MAX_COURSES - 1]
+    picks = top_up(situation, courses, picks, exclude)
+    picks.sort(key=lambda p: not p[1])
+    return picks[:MAX_COURSES]
+
+
 def select_courses(situation: str, courses: dict) -> list:
-    """Choose, have the choice reviewed, and choose again with the reviewer's reasons if it fails (up to 3 rounds)."""
-    feedback, rejected, picks = "", set(), []
+    """Choose, have the choice reviewed, and choose again with the reviewer's reasons if it fails (up to 3 rounds).
+    Never ends with nothing: if no round passes, it uses the round whose picks the reviewer liked best."""
+    feedback, rejected = "", set()
+    best, best_score = [], -1
     for attempt in range(3):
         picks = pick_courses(situation, courses, feedback, frozenset(rejected))
-        review = check_selection(situation, courses, picks) if picks else {"ok": False, "reason": "Nothing was chosen."}
+        if not picks:
+            feedback = "Nothing was chosen. Always choose at least one course."
+            continue
+        review = check_selection(situation, courses, picks)
         if review.get("ok") is True:
-            return picks
-        rejected |= set(_codes(review.get("reject")))
+            return finish(situation, courses, picks, rejected)
+        rejects = set(_codes(review.get("reject")))
+        kept = [(k, t) for k, t in picks if k not in rejects]
+        if len(kept) > best_score:
+            best, best_score = (kept or picks), len(kept)
+        rejected |= rejects
         missed = [LIBRARY[k]["code"] for k in _codes(review.get("missed")) if k in LIBRARY]
         feedback = (_text(review.get("summary"), 300) + " " + _text(review.get("reason"), 300)
                     + (f" Consider these instead: {', '.join(missed)}." if missed else "")).strip()
-    # Out of rounds: keep whatever passed the last review.
-    kept = [(k, t) for k, t in picks if k not in rejected]
-    log.warning("Selection review did not pass after 3 rounds; using %s", [LIBRARY[k]["code"] for k, _ in kept])
-    return kept or picks
+    log.warning("Selection review did not pass after 3 rounds; using %s", [LIBRARY[k]["code"] for k, _ in best])
+    return finish(situation, courses, best, rejected)
 
 
 ANSWER_SYSTEM = """You are Alma, a sharp advisor for graduate business alumni. An alum describes a task or problem at work. You get syllabi of courses they took or related courses, each tagged with how it relates to the alum. Give them an executive-grade briefing: the juice first, no newsletter prose.
