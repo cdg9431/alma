@@ -124,6 +124,8 @@
   .sources ul { margin: 6px 0 0; padding-left: 18px; }
   .meta { color: var(--muted); font-size: 13px; }
   .plain { white-space: pre-wrap; }
+  .found { margin-top: 20px; font-weight: 700; color: var(--accent); font-size: 15px; }
+  .found:empty { display: none; }
 
   /* Professor Selection */
   #check { margin-top: 24px; }
@@ -193,10 +195,11 @@
   <div class="progress" id="progress" role="status" aria-live="polite">
     <ul class="steps">
       <li><span class="dot"></span>Reading your courses</li>
-      <li><span class="dot"></span>Finding the classes that fit</li>
+      <li><span class="dot"></span>Finding and checking the classes that fit</li>
       <li><span class="dot"></span>Writing your briefing</li>
     </ul>
   </div>
+  <div id="found" class="found" role="status"></div>
   <div id="error"></div>
   <div id="check"></div>
   <div id="result"></div>
@@ -239,7 +242,7 @@ const EYEBROW = {
   own: () => "You studied this in",
   other_section: (c) => `From another section of the ${c.semester || ""} offering of`,
   other_semester: (c) => `From the ${c.semester || "another"} offering of`,
-  related: () => "A related course you didn't take",
+  related: () => "A course you didn't take",
 };
 const TAG = { own: ["yours", "Your class"], other_section: ["", "Another section"],
               other_semester: ["", "Another semester"], related: ["related", "Related course"] };
@@ -307,8 +310,8 @@ function tally(courses, found, missing) {
   fine.append(el("p", null,
     "Transcripts list courses but not professors, so Alma asks you to select yours. If your own section's syllabus is in our library, Alma uses it. "
     + "If not, it uses another section from the same semester, then the closest semester we have. If a course you took isn't in our library at all, "
-    + "Alma suggests the most similar course that is, and labels it as a related course. A \"different angle\" course is one you took in another "
-    + "discipline that brings a perspective you might not expect. "
+    + "or if your courses don't cover the topic, Alma adds a course you didn't take, after yours, under \"Also worth noting.\" "
+    + "Every selection is checked by a second review step that rejects courses that don't directly address your question. "
     + `We found ${found} of your courses in our library${missing ? `; ${missing} aren't in it yet` : ""}. `
     + "Alma reads only course codes, titles and semesters from your transcript."));
   box.append(fine);
@@ -346,11 +349,11 @@ function render(data) {
   resultEl.append(el("div", "section-title", "From your classes"));
   if (b.courses.length) {
     resultEl.append(tally(b.courses, data.found, data.missing));
-    b.courses.filter((c) => !c.angle).forEach((c) => resultEl.append(courseCard(c)));
-    const angle = b.courses.filter((c) => c.angle);
-    if (angle.length) {
-      resultEl.append(el("div", "section-title", "A different angle"));
-      angle.forEach((c) => resultEl.append(courseCard(c)));
+    b.courses.filter((c) => c.relation !== "related").forEach((c) => resultEl.append(courseCard(c)));
+    const extra = b.courses.filter((c) => c.relation === "related");
+    if (extra.length) {
+      resultEl.append(el("div", "section-title", "Also worth noting"));
+      extra.forEach((c) => resultEl.append(courseCard(c)));
     }
   } else {
     resultEl.append(el("div", "card", "None of the courses in our library covered this directly."));
@@ -479,12 +482,14 @@ function showCheck(plan) {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  resultEl.replaceChildren(); errorEl.replaceChildren(); checkEl.replaceChildren();
+  resultEl.replaceChildren(); errorEl.replaceChildren(); checkEl.replaceChildren(); $("found").textContent = "";
   busy(true, 0);
   timers = [setTimeout(() => setStep(1), 1500)];
   try {
     const data = await postJSON("/pick", { method: "POST", body: new FormData(form) });
     pending = { ...data, situation: $("situation").value };
+    const total = data.courses_found + data.courses_without_syllabus;
+    $("found").textContent = `Found syllabi for ${data.courses_found} of your ${total} courses.`;
     busy(false);
     if (data.plan.some((c) => c.question)) showCheck(data.plan);
     else writeBriefing(data.plan.map((c) => ({ key: c.key, offering: c.offering, status: c.status, angle: c.angle })));
