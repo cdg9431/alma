@@ -280,6 +280,7 @@ def ask_llm(system: str, user: str, max_tokens: int, model: str = None, web_sear
 SELECT_SYSTEM = """You help a graduate alum find which courses relate to a task or problem at work.
 You get their situation and three lists of courses:
 1. TAKEN: courses they took that have a syllabus in our library, each with a short description from its syllabus.
+   "[your semester]" marks courses with a syllabus from the semester they took it, so it can be their actual class.
 2. TAKEN, NO SYLLABUS: courses they took that we have no syllabus for. Context only: never choose these.
 3. NOT TAKEN: other courses in our library, each with a short description.
 Course codes start with the department (for example MKTG is Marketing, MGMT is Management, FINC is Finance,
@@ -287,8 +288,9 @@ TECH is Technology and Operations, ACCT is Accounting, OPMG is Operations, ECON 
 courses). Use the department as a strong signal of what a course covers, alongside its title and description.
 
 Reply with only a JSON object: {{"taken": [...], "also": [...]}}
-- "taken": codes from list 1, best first. Always include at least 1: the most relevant course they took, even if it
-  is only loosely related. Add more (up to {n}) only if their material genuinely helps. Judge by what each course
+- "taken": codes from list 1, best first. Always include at least 1 course marked "[your semester]": the most relevant
+  one, even if it is only loosely related. Prefer "[your semester]" courses in general. Add more (up to {n}) only if
+  their material genuinely helps. Judge by what each course
   actually teaches, not by keywords in its title.
 - "also": codes from list 3, the most relevant courses they didn't take, exactly enough to make {n} courses in total
   (so [] when "taken" already has {n}).
@@ -328,6 +330,12 @@ def _codes(value) -> list:
     return [normalize(str(v)) for v in value] if isinstance(value, list) else []
 
 
+def has_their_semester(key: str, courses: dict) -> bool:
+    """True when the library has a syllabus from the semester the alum took this course (so it can be their class)."""
+    term = courses.get(key, {}).get("term")
+    return bool(term) and any(o["term"] == term for o in LIBRARY[key]["offerings"])
+
+
 def pick_courses(situation: str, courses: dict, feedback: str = "", rejected=frozenset()) -> list:
     """One round of choosing: up to MAX_COURSES courses the alum took, then any courses they didn't take that add
     substantial relevant material. Returns (key, taken) pairs, the alum's courses first. Every code is checked
@@ -339,7 +347,8 @@ def pick_courses(situation: str, courses: dict, feedback: str = "", rejected=fro
     def line(k, title):
         return f"- {LIBRARY[k]['code']}: {title} ({describe(k, 25)})"
     catalog = "\n".join(
-        ["TAKEN:"] + [line(k, courses[k]["title"] or LIBRARY[k]["title"]) for k in taken]
+        ["TAKEN:"] + [line(k, courses[k]["title"] or LIBRARY[k]["title"])
+                      + (" [your semester]" if has_their_semester(k, courses) else "") for k in taken]
         + ["", "TAKEN, NO SYLLABUS:"] + [f"- {courses[k]['title'] or 'Untitled course'}" for k in missing]
         + ["", "NOT TAKEN:"] + [line(k, LIBRARY[k]["title"]) for k in others]
     )
@@ -413,10 +422,15 @@ def finish(situation: str, courses: dict, picks: list, exclude: set) -> list:
     """Always exactly MAX_COURSES, with at least one course the alum took, and theirs first."""
     picks = list(dict.fromkeys(picks))
     theirs = [k for k, c in courses.items() if c["in_library"]]
-    if theirs and not any(taken for _, taken in picks):
-        # None of theirs survived: add their most relevant one anyway, in place of the last other course.
-        mine = choose_from(situation, [k for k in theirs if k not in exclude] or theirs, 1)
-        picks = [(mine[0], True)] + [p for p in picks if p[0] != mine[0]][:MAX_COURSES - 1]
+    # Prefer courses with a syllabus from the semester they took it: those can be their actual class.
+    own_semester = [k for k in theirs if has_their_semester(k, courses)]
+    must = own_semester or theirs
+    if must and not any(k in must for k, _ in picks):
+        mine = choose_from(situation, [k for k in must if k not in exclude] or must, 1)
+        others = [p for p in picks if p[0] != mine[0]]
+        # Keep their other courses; drop a course they didn't take first to make room.
+        others.sort(key=lambda p: not p[1])
+        picks = [(mine[0], True)] + others[:MAX_COURSES - 1]
     picks = top_up(situation, courses, picks, exclude)
     picks.sort(key=lambda p: not p[1])
     return picks[:MAX_COURSES]
@@ -551,7 +565,8 @@ def parse_answer(raw: str, chosen: list):
                          for s in _items(item.get("sessions"), 2) if _text(s.get("topic"))],
         })
     order = [k for k, *_ in chosen]
-    courses.sort(key=lambda c: order.index(c["key"]))  # the alum's own courses first, as chosen
+    tier = {"own": 0, "other_section": 1, "other_semester": 1, "related": 2}
+    courses.sort(key=lambda c: (tier.get(c["relation"], 2), order.index(c["key"])))
     for c in courses:
         del c["key"]
     return {
@@ -661,6 +676,17 @@ def pick():
         return failure
     if not courses:
         return error("We couldn't find any courses on this transcript.", 422)
+    if request.form.get("mode") == "another":
+        # Retry: the most relevant course they took, with a syllabus from their semester, not tried yet.
+        tried = {normalize(k) for k in (request.form.get("exclude") or "").split(",") if k}
+        candidates = [k for k, c in courses.items()
+                      if c["in_library"] and k not in tried and has_their_semester(k, courses)]
+        try:
+            keys = choose_from(situation, candidates, 1) if candidates else []
+        except Exception:
+            log.exception("Choosing another course failed")
+            keys = candidates[:1]
+        return jsonify(plan=[plan_course(k, True, courses[k]["term"], False) for k in keys])
     try:
         picks = select_courses(situation, courses)
     except Exception:

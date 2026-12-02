@@ -444,11 +444,12 @@ async function writeBriefing(selections) {
   }
 }
 
-// Professor Selection: one question per course that needs it: [Professor A] [Professor B] [Someone else]
-function showCheck(plan) {
+// Professor Selection: one question per course that needs it: [Professor A] [Professor B] [Someone else].
+// onDone receives one selection per course in `plan`.
+function showCheck(plan, intro, onDone) {
   const card = el("form", "card check");
   card.append(el("h2", null, "Professor Selection"));
-  card.append(el("p", null, "For each course, select the professor you took the course with."));
+  card.append(el("p", null, intro || "For each course, select the professor you took the course with."));
   plan.forEach((c, i) => {
     if (!c.question) return;
     const fs = el("fieldset", "q");
@@ -465,19 +466,47 @@ function showCheck(plan) {
     });
     fs.append(opts); card.append(fs);
   });
-  const go = el("button", "primary", "Get my briefing"); go.type = "submit";
+  const go = el("button", "primary", "Continue"); go.type = "submit";
   card.append(go);
   card.addEventListener("submit", (e) => {
     e.preventDefault();
-    const selections = plan.map((c, i) => {
-      if (!c.question) return { key: c.key, offering: c.offering, status: c.status, angle: c.angle };
+    onDone(plan.map((c, i) => {
+      if (!c.question) return selectionFor(c);
       const [offering, status] = card.querySelector(`input[name="q${i}"]:checked`).value.split("|");
       return { key: c.key, offering, status, angle: c.angle };
-    });
-    writeBriefing(selections);
+    }));
   });
   checkEl.replaceChildren(card);
   card.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function selectionFor(c) { return { key: c.key, offering: c.offering, status: c.status, angle: c.angle }; }
+
+// The goal is at least one course from the alum's own class. If none of the answers was their section,
+// offer another of their courses (up to MAX_RETRIES times) before writing the briefing.
+const MAX_RETRIES = 2;
+const TIER = { own: 0, other_section: 1, other_semester: 1, related: 2 };
+
+async function afterAnswers(selections, tried, retries) {
+  if (selections.some((s) => s.status === "own") || retries >= MAX_RETRIES) return writeBriefing(selections);
+  checkEl.replaceChildren(el("div", "card", "Looking for another of your courses…"));
+  let next = [];
+  try {
+    const body = new FormData(form);
+    body.append("mode", "another");
+    body.append("exclude", [...tried].join(","));
+    next = (await postJSON("/pick", { method: "POST", body })).plan || [];
+  } catch (err) { next = []; }
+  if (!next.length) return writeBriefing(selections);  // no more of their courses to try
+  const c = next[0];
+  tried.add(c.key);
+  showCheck(next, "None of those matched your section. Here's another of your courses:", ([answer]) => {
+    if (answer.status !== "own") return afterAnswers(selections, tried, retries + 1);
+    // Their class goes first; drop the lowest-tier course to keep the total the same.
+    const rest = selections.filter((s) => s.key !== answer.key)
+      .sort((x, y) => (TIER[x.status] ?? 2) - (TIER[y.status] ?? 2));
+    writeBriefing([answer, ...rest].slice(0, Math.max(selections.length, 1)));
+  });
 }
 
 form.addEventListener("submit", async (event) => {
@@ -491,8 +520,9 @@ form.addEventListener("submit", async (event) => {
     const total = data.courses_found + data.courses_without_syllabus;
     $("found").textContent = `Found syllabi for ${data.courses_found} of your ${total} courses.`;
     busy(false);
-    if (data.plan.some((c) => c.question)) showCheck(data.plan);
-    else writeBriefing(data.plan.map((c) => ({ key: c.key, offering: c.offering, status: c.status, angle: c.angle })));
+    const tried = new Set(data.plan.map((c) => c.key));
+    if (data.plan.some((c) => c.question)) showCheck(data.plan, null, (sel) => afterAnswers(sel, tried, 0));
+    else afterAnswers(data.plan.map(selectionFor), tried, 0);
   } catch (err) {
     busy(false);
     fail(err.message === "Failed to fetch" ? "Couldn't reach Alma. Is the server still running?" : err.message);
